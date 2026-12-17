@@ -39,7 +39,15 @@ flowchart LR
     linkStyle 2 stroke:#c2410c,stroke-width:3px,stroke-dasharray:3 3
 ```
 
-each error goes back to the voice app before it calls the tool. even if the last token closes the json, the decoder reports a budget error if it hasn’t sampled end-of-sequence.
+### quick glossary
+
+- **token:** a small piece of model output, such as part of a word or several json characters.
+- **token mask:** the filter that removes choices that would make valid json impossible under the schema.
+- **end-of-sequence (eos):** the model’s stop signal. the decoder allows it only once the json is complete.
+- **token budget:** the maximum number of token choices, including eos. if the last choice is a content token, the decoder reports a budget error even if the json looks complete.
+- **finite score:** a usable number the model gives a token. infinity, negative infinity, and undefined scores are skipped. if no allowed token has a finite score, the decoder stops with an error.
+
+each error goes back to the voice app before it calls the tool.
 
 the grammar supports required and optional fields, nested objects, arrays, enums, and a subset of unions and references.
 
