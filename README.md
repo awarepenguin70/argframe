@@ -2,7 +2,7 @@
 
 i built a custom decoding loop in python that applies a context-free grammar (cfg) to every generated token. it returns valid json and checks it against a supported pydantic schema when one is supplied.
 
-a voice agent can say “i’ll transfer you to billing,” but its transfer tool needs arguments such as `{"queue":"billing"}`. a prompt can ask for that shape. this decoder enforces it as the model generates.
+large tool calls can carry nested objects, lists, and required fields. a missing field or a value of the wrong type can stop an important action from running. the decoder enforces strict json and the supported parts of the tool’s schema during generation, so the application gets arguments it can use or an explicit error before it calls the tool.
 
 ## architecture
 
