@@ -8,21 +8,20 @@ large tool calls can carry nested objects, lists, and required fields. a missing
 
 ```mermaid
 flowchart TD
-    A["cli or python api"] --> G["decoder loop"]
-    G -->|schema| C["grammar compiler"]
-    C -->|byte rules| P["prefix parser"]
-    G -->|prompt and previous token| B["model backend"]
-    B -->|logits| G
-    G -->|logits and parser state| S["mask and sample"]
-    S -->|check candidate bytes| P
-    P -->|viable states| S
-    S -->|chosen token and next state| G
-    G -->|after legal end-of-sequence| V["pydantic validation if requested"]
+    A["caller asks to reschedule"] --> B["voice agent selects the reschedule tool"]
+    B -->|prompt and argument schema| C["compile the schema into grammar rules"]
+    C --> D["model scores possible next tokens"]
+    D --> E["block invalid tokens and sample an allowed token"]
+    E -->|token continues the arguments| D
+    E -->|complete json and end-of-sequence| F["validate the tool arguments"]
+    F -->|arguments pass| G["voice agent calls the tool"]
+    E -->|no allowed token or budget runs out| H["return an error to the voice agent"]
+    F -->|arguments fail validation| H
 ```
 
-1. **compile the schema.** turn the supported parts of a pydantic schema into a byte-level grammar.
-2. **mask, then sample.** walk the model’s vocabulary trie against the current parser state. drop any token whose full byte sequence makes valid completion impossible. this works even when a token splits a utf-8 character or json escape.
-3. **finish and validate.** allow end-of-sequence only after the grammar accepts a complete document. run pydantic validation, including custom validators, before returning the result.
+suppose the rescheduling tool expects a new time and a true-or-false confirmation flag. if the model tries to write `"send_confirmation":"yes"`, the decoder blocks the tokens that would put a string in that boolean field. it samples from the remaining options and feeds the chosen token back to the model.
+
+the application receives arguments to pass to the tool only after the decoder has a complete json document and pydantic validation passes. on an error, the agent can handle the failure without sending partial or invalid arguments to the tool.
 
 the grammar supports required and optional fields, nested objects, arrays, enums, and a subset of unions and references. unsupported constraints, a dead end, an exhausted token budget, and failed validation raise explicit errors.
 
