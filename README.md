@@ -1,4 +1,4 @@
-# grammar-constrained decoding engine
+# argframe
 
 i built a custom decoding loop in python that applies a context-free grammar (cfg) to every generated token. it returns valid json and checks it against a supported pydantic schema when one is supplied.
 
