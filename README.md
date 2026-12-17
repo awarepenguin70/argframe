@@ -4,35 +4,7 @@ i built a custom decoding loop in python that applies a context-free grammar (cf
 
 a voice agent can say “i’ll transfer you to billing,” but its transfer tool needs arguments such as `{"queue":"billing"}`. a prompt can ask for that shape. this decoder enforces it as the model generates.
 
-## try it
-
-from the project root on macos or linux, with python 3.10+ and pip:
-
-```sh
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e '.[test]'
-grammar-decode
-```
-
-the offline demo asks for prose and returns:
-
-```json
-{"decision":{"status":"ready","retry":false},"source":"local"}
-```
-
-![the offline decoder masks prose and premature end-of-sequence, then selects a valid json prefix](docs/assets/token-mask.svg)
-
-## how it works
-
-1. **compile the schema.** turn the supported parts of a pydantic schema into a byte-level grammar.
-2. **mask, then sample.** walk the model’s vocabulary trie against the current parser state. drop any token whose full byte sequence makes valid completion impossible. this works even when a token splits a utf-8 character or json escape.
-3. **finish and validate.** allow end-of-sequence only after the grammar accepts a complete document. run pydantic validation, including custom validators, before returning the result.
-
-the grammar supports required and optional fields, nested objects, arrays, enums, and a subset of unions and references. unsupported constraints, a dead end, an exhausted token budget, and failed validation raise explicit errors.
-
-<details>
-<summary><strong>architecture and python api</strong></summary>
+## architecture
 
 ```mermaid
 flowchart TD
@@ -47,6 +19,15 @@ flowchart TD
     S -->|chosen token and next state| G
     G -->|after legal end-of-sequence| V["pydantic validation if requested"]
 ```
+
+1. **compile the schema.** turn the supported parts of a pydantic schema into a byte-level grammar.
+2. **mask, then sample.** walk the model’s vocabulary trie against the current parser state. drop any token whose full byte sequence makes valid completion impossible. this works even when a token splits a utf-8 character or json escape.
+3. **finish and validate.** allow end-of-sequence only after the grammar accepts a complete document. run pydantic validation, including custom validators, before returning the result.
+
+the grammar supports required and optional fields, nested objects, arrays, enums, and a subset of unions and references. unsupported constraints, a dead end, an exhausted token budget, and failed validation raise explicit errors.
+
+<details>
+<summary><strong>python api</strong></summary>
 
 ```python
 from grammar_constrained_decoding import Decoder
