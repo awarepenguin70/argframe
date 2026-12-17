@@ -1,3 +1,4 @@
+# Local environments, caches, credentials, model snapshots, and build output.
 .venv/
 venv/
 __pycache__/

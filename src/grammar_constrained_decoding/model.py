@@ -1,6 +1,5 @@
 """Local DistilGPT2 adapter for the GPT-2 byte-level BPE tokenizer."""
 
-import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
@@ -29,11 +28,13 @@ class GPT2TokenBytes:
     """Recover byte pieces from vocabulary glyphs without per-token UTF-8 decoding."""
 
     def __init__(self, tokenizer: "PreTrainedTokenizerFast") -> None:
+        from tokenizers.decoders import ByteLevel
+        from tokenizers.models import BPE
+
         if not tokenizer.is_fast:
             raise ModelAdapterError("Use the fast GPT-2 byte-level BPE tokenizer")
         backend = tokenizer.backend_tokenizer
-        if (backend.decoder is None or json.loads(backend.decoder.__getstate__()).get("type") != "ByteLevel"
-                or type(backend.model).__name__ != "BPE"):
+        if not isinstance(backend.decoder, ByteLevel) or not isinstance(backend.model, BPE):
             raise ModelAdapterError("Expected a byte-level BPE tokenizer with a ByteLevel decoder")
         eos = tokenizer.eos_token_id
         if eos is None:
@@ -80,27 +81,35 @@ class DistilGPT2:
     def __init__(self, model_path: str | Path = DEFAULT_MODEL, *, local_files_only: bool = False) -> None:
         try:
             import torch
-            from transformers import AutoTokenizer, GPT2LMHeadModel
+            from transformers import AutoConfig, AutoTokenizer, GPT2Config, GPT2LMHeadModel
         except ImportError as exc:
             raise ModelAdapterError("Install the CPU adapter with pip install -e '.[model]'") from exc
+        source = str(model_path)
         try:
+            config = AutoConfig.from_pretrained(source, local_files_only=local_files_only)
+            if not isinstance(config, GPT2Config):
+                raise ModelAdapterError(f"Expected GPT-2 model configuration, got {config.model_type!r}")
+
             self._tokenizer = AutoTokenizer.from_pretrained(
-                str(model_path), use_fast=True, local_files_only=local_files_only,
+                source, use_fast=True, local_files_only=local_files_only,
             )
             vocabulary = GPT2TokenBytes(self._tokenizer)
+            if config.eos_token_id != vocabulary.eos_token_id:
+                raise ModelAdapterError("Model and tokenizer disagree on the EOS ID")
+            if max(vocabulary.eos_token_id, max(vocabulary.token_bytes, default=0)) >= config.vocab_size:
+                raise ModelAdapterError("Tokenizer contains IDs outside the model vocabulary")
+
             self._model = GPT2LMHeadModel.from_pretrained(
-                str(model_path), local_files_only=local_files_only, use_safetensors=True,
+                source, config=config, local_files_only=local_files_only, use_safetensors=True,
             ).to("cpu").eval()
         except (OSError, ValueError, RuntimeError) as exc:
-            raise ModelAdapterError(f"Could not load GPT-2 snapshot {str(model_path)!r}: {exc}") from exc
-        if self._model.config.eos_token_id != vocabulary.eos_token_id:
-            raise ModelAdapterError("Model and tokenizer disagree on the EOS ID")
-        if max(vocabulary.token_bytes, default=0) >= self._model.config.vocab_size:
-            raise ModelAdapterError("Tokenizer contains IDs outside the model vocabulary")
+            raise ModelAdapterError(f"Could not load GPT-2 snapshot {source!r}: {exc}") from exc
         self._torch = torch
         self.token_bytes = vocabulary.token_bytes
         self.eos_token_id = vocabulary.eos_token_id
 
     def start(self, prompt: str) -> _GPT2Session:
+        """Encode the prompt and start with an empty inference cache."""
         ids = self._tokenizer.encode(prompt, add_special_tokens=False)
+        # GPT-2 needs a context token even when the prompt encodes to an empty sequence.
         return _GPT2Session(self._torch, self._model, ids or [self.eos_token_id])

@@ -1,6 +1,9 @@
+"""Verify schema compilation and constrained generation with scripted backends."""
+
 import json
 from enum import Enum
-from typing import Literal
+from functools import cache
+from typing import Any, Literal
 
 import pytest
 from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator
@@ -13,6 +16,7 @@ from grammar_constrained_decoding import (
     TokenBudgetError,
     UnsupportedSchemaError,
 )
+from grammar_constrained_decoding.cli import main
 from grammar_constrained_decoding.demo import AgentResponse, MALFORMED_PROMPT, OfflineModel, PROSE_PROMPT
 from grammar_constrained_decoding.grammar import compile_grammar
 from grammar_constrained_decoding.parser import PrefixParser
@@ -51,10 +55,8 @@ class ScriptSession:
     def __init__(self, rankings: tuple[dict[int, float], ...], width: int) -> None:
         self.rankings = iter(rankings)
         self.width = width
-        self.previous: list[int | None] = []
 
     def next_logits(self, previous_token: int | None) -> list[float]:
-        self.previous.append(previous_token)
         scores = next(self.rankings)
         return [scores.get(token, float("-inf")) for token in range(self.width)]
 
@@ -234,4 +236,53 @@ def test_logits_must_cover_advertised_ids() -> None:
             return Broken(self.rankings, 0)
 
     with pytest.raises(ModelAdapterError, match="logit vector"):
+        Decoder(BrokenModel((b"null",), ())).generate("")
+
+
+def test_cached_nested_schema_can_be_reused() -> None:
+    class CachedBatch(Batch):
+        @classmethod
+        @cache
+        def model_json_schema(cls, **kwargs: Any) -> dict[str, Any]:
+            return super().model_json_schema(**kwargs)
+
+    document = CachedBatch.model_json_schema(mode="validation", by_alias=True)
+    model = Script((b'{"records":[],"complete":true}',), ({1: 0}, {0: 0}))
+    decoder = Decoder(model)
+
+    first = decoder.generate("", schema=CachedBatch)
+    second = decoder.generate("", schema=CachedBatch)
+
+    assert first == second
+    assert first.value == CachedBatch(records=[], complete=True)
+    assert "$defs" in document
+
+
+def test_cli_failure_returns_nonzero_without_json(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--max-tokens", "1"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("TokenBudgetError:")
+
+
+@pytest.mark.parametrize("budget", [True, 1.5, 0])
+def test_invalid_token_budget_is_rejected_before_starting_inference(budget: Any) -> None:
+    class UnstartedModel(Script):
+        def start(self, prompt: str) -> ScriptSession:
+            pytest.fail("Invalid options must fail before starting inference")
+
+    with pytest.raises(ValueError, match="max_tokens must be an integer"):
+        Decoder(UnstartedModel((), ())).generate("", max_tokens=budget)
+
+
+def test_malformed_eligible_logit_reports_backend_error() -> None:
+    class InvalidScores(ScriptSession):
+        def next_logits(self, previous_token: int | None) -> Any:
+            return [100.0, "bad score"]
+
+    class BrokenModel(Script):
+        def start(self, prompt: str) -> ScriptSession:
+            return InvalidScores((), 2)
+
+    with pytest.raises(ModelAdapterError, match="Invalid logit for token 1"):
         Decoder(BrokenModel((b"null",), ())).generate("")

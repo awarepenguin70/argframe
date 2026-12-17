@@ -1,9 +1,12 @@
+"""Check the real tokenizer byte contract and local CPU generation."""
+
+import json
 import os
 from pathlib import Path
 
 import pytest
 
-from grammar_constrained_decoding import Decoder
+from grammar_constrained_decoding import Decoder, ModelAdapterError
 from grammar_constrained_decoding.demo import AgentResponse, MALFORMED_PROMPT, PROSE_PROMPT
 from grammar_constrained_decoding.grammar import compile_grammar
 from grammar_constrained_decoding.model import DistilGPT2, GPT2TokenBytes
@@ -64,3 +67,12 @@ def test_real_cpu_model_against_sample_schema(cpu_decoder: Decoder, prompt: str)
 @pytest.fixture(scope="module")
 def cpu_decoder(snapshot: Path) -> Decoder:
     return Decoder(DistilGPT2(snapshot, local_files_only=True))
+
+
+def test_reject_non_gpt2_snapshot_before_loading_weights(snapshot: Path, tmp_path: Path) -> None:
+    config = json.loads((snapshot / "config.json").read_text())
+    config["model_type"] = "gpt_neox"
+    (tmp_path / "config.json").write_text(json.dumps(config))
+
+    with pytest.raises(ModelAdapterError, match="Expected GPT-2 model configuration"):
+        DistilGPT2(tmp_path, local_files_only=True)

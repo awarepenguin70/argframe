@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="248" viewBox="0 0 720 248" role="img" aria-labelledby="title description">
+  <title id="title">Token masking at the first step of the offline demo</title>
+  <desc id="description">The grammar masks the prose token scored 100 and premature EOS scored 90. It selects the valid JSON prefix scored 10.</desc>
+  <rect x="1" y="1" width="718" height="246" rx="16" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif" fill="#1f2328">
+    <text x="24" y="34" font-size="21" font-weight="700">First decoding step</text>
+    <g font-size="14" font-weight="600" fill="#424a53">
+      <text x="28" y="65">Token candidate</text>
+      <text x="406" y="65">Logit</text>
+      <text x="503" y="65">Grammar check</text>
+    </g>
+    <rect x="20" y="77" width="680" height="46" rx="7" fill="#fff" stroke="#d1d9e0"/>
+    <rect x="20" y="130" width="680" height="46" rx="7" fill="#fff" stroke="#d1d9e0"/>
+    <rect x="20" y="183" width="680" height="46" rx="7" fill="#dafbe1" stroke="#4ac26b"/>
+    <g font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="18">
+      <text x="28" y="106" xml:space="preserve">The status is </text>
+      <text x="28" y="159">EOS</text>
+      <text x="28" y="212">{"decision":{"status":"re</text>
+      <text x="406" y="106">100</text>
+      <text x="406" y="159">90</text>
+      <text x="406" y="212">10</text>
+    </g>
+    <g font-size="16" font-weight="600">
+      <text x="503" y="106" fill="#a40e26">Masked · prose</text>
+      <text x="503" y="159" fill="#a40e26">Masked · too early</text>
+      <text x="503" y="212" fill="#116329">Selected · valid prefix</text>
+    </g>
+  </g>
+</svg>

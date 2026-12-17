@@ -1,4 +1,4 @@
-"""Compile a compact subset of JSON and Pydantic validation schemas to a byte CFG."""
+"""Compile Pydantic validation schemas into byte rules consumed by the prefix parser."""
 
 import json
 from collections.abc import Mapping
@@ -41,6 +41,7 @@ class _Compiler:
         self._add_json_rules()
 
     def _add_json_rules(self) -> None:
+        # Restrict leading and second bytes to Unicode scalar values, including across tokens.
         continuation = _range(0x80, 0xBF)
         utf8_sequences = (
             (_range(0xC2, 0xDF), continuation),
@@ -52,6 +53,7 @@ class _Compiler:
             (_range(0xF4, 0xF4), _range(0x80, 0x8F), continuation, continuation),
         )
         hex_digit = _characters("0123456789abcdefABCDEF")
+        # A high-surrogate escape must consume a low-surrogate escape in the same derivation.
         surrogate = _characters("dD")
         self.rules.update(
             char=(
@@ -126,8 +128,8 @@ class _Compiler:
             variants = schema["anyOf"]
             if not isinstance(variants, list) or not variants:
                 raise UnsupportedSchemaError(f"{path}: anyOf requires at least one schema")
-            rules = (self.compile(branch, f"{path}.anyOf[{i}]") for i, branch in enumerate(variants))
-            return self._rule(*((rule,) for rule in rules))
+            branches = [(self.compile(branch, f"{path}.anyOf[{i}]"),) for i, branch in enumerate(variants)]
+            return self._rule(*branches)
         if "enum" in schema or "const" in schema:
             return self._enum(schema, path)
         kind = schema.get("type")
@@ -179,30 +181,35 @@ class _Compiler:
             raise UnsupportedSchemaError(f"{path}: required names must exist in properties")
 
         # Two suffix rules track whether a preceding field needs a comma.
+        required_names = set(required)
         no_fields_yet = after_field = self._rule(_literal("}"))
         for key, field in reversed(tuple(properties.items())):
             self._check_unicode(key, path)
             value = self.compile(field, f"{path}.{key}")
             member = (*_json_literal(key), *_literal(":"), value, after_field)
-            if key in required:
-                no_fields_yet, after_field = self._rule(member), self._rule((*_literal(","), *member))
+            comma_member = (*_literal(","), *member)
+            if key in required_names:
+                no_fields_yet = self._rule(member)
+                after_field = self._rule(comma_member)
             else:
-                no_fields_yet, after_field = (
-                    self._rule(member, (no_fields_yet,)),
-                    self._rule((*_literal(","), *member), (after_field,)),
-                )
+                no_fields_yet = self._rule(member, (no_fields_yet,))
+                after_field = self._rule(comma_member, (after_field,))
         return self._rule((*_literal("{"), no_fields_yet))
 
 
 def compile_grammar(schema: type[BaseModel] | None = None) -> Grammar:
-    """Compile validation-mode JSON Schema or use unrestricted compact JSON."""
+    """Compile a model’s validation schema or the untyped compact JSON grammar.
+
+    Raise UnsupportedSchemaError for schema constructs outside the supported subset.
+    """
     if schema is None:
         compiler = _Compiler({})
         return Grammar("value", MappingProxyType(compiler.rules))
     if not isinstance(schema, type) or not issubclass(schema, BaseModel):
         raise UnsupportedSchemaError("Pass a Pydantic v2 BaseModel class or None")
     try:
-        document = schema.model_json_schema(mode="validation", by_alias=True)
+        # Schema exporters may return a cached dictionary shared across calls.
+        document = schema.model_json_schema(mode="validation", by_alias=True).copy()
     except PydanticUserError as exc:
         raise UnsupportedSchemaError(f"Cannot export the validation schema: {exc}") from exc
     definitions = document.pop("$defs", {})

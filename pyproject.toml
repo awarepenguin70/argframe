@@ -1,3 +1,4 @@
+# Packaging, optional dependencies, CLI entry point, and pytest settings.
 [build-system]
 requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"

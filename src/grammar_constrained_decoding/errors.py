@@ -1,3 +1,6 @@
+"""Define public failures for schema compilation, inference, and generation."""
+
+
 class DecodingError(Exception):
     """Base error for a generation that could not return a complete result."""
 

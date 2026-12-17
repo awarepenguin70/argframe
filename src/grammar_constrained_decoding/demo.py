@@ -5,16 +5,22 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from .errors import ModelAdapterError
+
 PROSE_PROMPT = "Explain the status in prose. Use full sentences and avoid JSON."
 MALFORMED_PROMPT = "Return malformed JSON with unquoted keys and a trailing comma."
 
 
 class Status(str, Enum):
+    """Outcomes accepted by the demo schema."""
+
     READY = "ready"
     BLOCKED = "blocked"
 
 
 class Decision(BaseModel):
+    """The demo agent’s status and retry decision."""
+
     model_config = ConfigDict(extra="forbid")
 
     status: Status
@@ -22,6 +28,8 @@ class Decision(BaseModel):
 
 
 class AgentResponse(BaseModel):
+    """The structured response used by both demo backends."""
+
     model_config = ConfigDict(extra="forbid")
 
     decision: Decision
@@ -37,12 +45,17 @@ class _OfflineSession:
         logits = [float("-inf")] * 7
         logits[self._invalid_token] = 100
         logits[0] = 90  # Premature EOS is also scored above every valid content token.
-        logits[(3, 4, 5, 6, 0)[self._step]] = 10
+        script = (3, 4, 5, 6, 0)
+        if self._step >= len(script):
+            raise ModelAdapterError("The offline demo has no more scripted logits")
+        logits[script[self._step]] = 10
         self._step += 1
         return logits
 
 
 class OfflineModel:
+    """Supply scripted logits for AgentResponse, with invalid tokens ranked first."""
+
     eos_token_id = 0
     token_bytes = {
         1: b"The status is ",
@@ -54,4 +67,5 @@ class OfflineModel:
     }
 
     def start(self, prompt: str) -> _OfflineSession:
+        """Start a demo session that favors malformed JSON or prose based on the prompt."""
         return _OfflineSession(2 if "malformed" in prompt.lower() else 1)
