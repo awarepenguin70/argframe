@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "grammar-constrained-decoding-engine"
+version = "0.1.0"
+description = "Token-level CFG masking for local JSON generation"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["pydantic>=2.11,<3"]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+model = ["torch>=2.6,<3", "transformers>=4.51,<5", "huggingface-hub>=0.32,<1"]
+
+[project.scripts]
+grammar-decode = "grammar_constrained_decoding.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
