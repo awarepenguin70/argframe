@@ -66,7 +66,7 @@ print(result.text)
 assert result.value == AgentResponse.model_validate_json(result.text)
 ```
 
-[decoder loop](src/grammar_constrained_decoding/generation.py) · [grammar compiler](src/grammar_constrained_decoding/grammar.py) · [token mask and sampler](src/grammar_constrained_decoding/sampler.py)
+[decoder loop](grammar_constrained_decoding/generation.py) · [grammar compiler](grammar_constrained_decoding/grammar.py) · [token mask and sampler](grammar_constrained_decoding/sampler.py)
 
 </details>
 
@@ -85,6 +85,6 @@ grammar-decode --backend distilgpt2 --model .hf/distilgpt2 \
 GCD_MODEL_PATH="$PWD/.hf/distilgpt2" python -m pytest -q
 ```
 
-[model adapter](src/grammar_constrained_decoding/model.py) · [tests](tests/)
+[model adapter](grammar_constrained_decoding/model.py) · [tests](tests/)
 
 </details>

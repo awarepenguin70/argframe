@@ -19,7 +19,7 @@ model = ["torch>=2.6,<3", "transformers>=4.51,<5", "huggingface-hub>=0.32,<1"]
 grammar-decode = "grammar_constrained_decoding.cli:main"
 
 [tool.setuptools.packages.find]
-where = ["src"]
+include = ["grammar_constrained_decoding", "grammar_constrained_decoding.*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
