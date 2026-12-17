@@ -8,20 +8,26 @@ large tool calls can carry nested objects, lists, and required fields. a missing
 
 ```mermaid
 flowchart TD
-    A["caller asks to reschedule"] --> B["voice agent selects the reschedule tool"]
-    B -->|prompt and argument schema| C["compile the schema into grammar rules"]
-    C --> D["model scores possible next tokens"]
-    D --> E["block invalid tokens and sample an allowed token"]
-    E -->|token continues the arguments| D
-    E -->|complete json and end-of-sequence| F["validate the tool arguments"]
-    F -->|arguments pass| G["voice agent calls the tool"]
-    E -->|no allowed token or budget runs out| H["return an error to the voice agent"]
-    F -->|arguments fail validation| H
+    A["caller asks to reschedule"] --> B["voice app prepares a tool call"]
+    B -->|prompt and argument schema| C
+    subgraph engine["grammar-constrained decoder"]
+        C["compile the schema"] --> D["model scores the next tokens"]
+        D --> E["mask invalid tokens and sample"]
+        E -->|content token selected| U["append token and advance grammar state"]
+        U -->|budget remains| D
+        E -->|end-of-sequence sampled| F["validate the complete json"]
+        C -->|unsupported schema| H["raise an error"]
+        E -->|no allowed token with a finite score| H
+        U -->|budget exhausted| H
+        F -->|validation fails| H
+    end
+    F -->|validated arguments| G["voice app calls the tool"]
+    H --> I["voice app handles the error"]
 ```
 
 suppose the rescheduling tool expects a new time and a true-or-false confirmation flag. if the model tries to write `"send_confirmation":"yes"`, the decoder blocks the tokens that would put a string in that boolean field. it samples from the remaining options and feeds the chosen token back to the model.
 
-the application receives arguments to pass to the tool only after the decoder has a complete json document and pydantic validation passes. on an error, the agent can handle the failure without sending partial or invalid arguments to the tool.
+end-of-sequence is eligible only after the grammar accepts a complete json document. when the model samples it, the decoder runs pydantic validation. the voice app receives validated arguments or an error. the tool call itself happens in the voice app.
 
 the grammar supports required and optional fields, nested objects, arrays, enums, and a subset of unions and references. unsupported constraints, a dead end, an exhausted token budget, and failed validation raise explicit errors.
 
