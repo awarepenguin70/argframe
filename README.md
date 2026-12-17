@@ -1,12 +1,30 @@
-# Grammar-Constrained Decoding Engine
+# grammar-constrained decoding engine
 
-Generate structured JSON for model-driven tools, including voice agents that need reliable tool-call arguments. The decoder constrains each token so successful outputs follow a JSON grammar and pass Pydantic validation when you supply a supported Pydantic v2 schema.
+give voice agents a reliable way to pass information to the tools they use. this project makes the model fill in the fields a tool expects, even when the prompt asks for a conversational answer.
 
-[Quickstart](#quickstart) · [Architecture](#architecture) · [Python API](#python-api)
+## the problem
 
-## Quickstart
+a caller says, “send me to billing.” the agent can say, “i’ll transfer you to billing,” but the transfer tool needs a destination in a field named **queue**. if the model sends a sentence or leaves the field out, the app may be unable to make the transfer.
 
-From the root of a fresh checkout on macOS or Linux, with Python 3.10+ and pip:
+## what this changes
+
+- **for product teams:** define what each tool needs. for a transfer, that might be a queue chosen from billing, support, or sales.
+- **for prompt teams:** write prompts for how the agent should speak and what it should do. the application enforces the format of the information passed to the tool.
+- **for engineering managers:** a tool call gets a response it can read, or the application gets an error it can handle.
+
+the format check can require a valid queue name. choosing the right queue for the caller still depends on what the agent understands and what the application allows.
+
+## what the demo shows
+
+the offline demo asks for an answer in prose. it still returns separate fields for the decision status, whether to retry, and the source. the same approach can be used for tool arguments such as the destination in the billing example.
+
+[skip to the engineering details](#for-engineers)
+
+## for engineers
+
+### quickstart
+
+from the project root on macos or linux, with python 3.10+ and pip:
 
 ```sh
 python3 -m venv .venv
@@ -15,74 +33,58 @@ python -m pip install -e '.[test]'
 grammar-decode
 ```
 
-The scripted demo asks for prose and returns:
+the demo runs offline after installation:
 
 ```json
 {"decision":{"status":"ready","retry":false},"source":"local"}
 ```
 
-After installation, this demo runs offline without model weights.
-
-## Python API
-
-Pass a Pydantic model class to define the response shape. This example produces the JSON shown above.
-
-```python
-from typing import Literal
-
-from pydantic import BaseModel
-
-from grammar_constrained_decoding import Decoder
-from grammar_constrained_decoding.demo import OfflineModel
-
-
-class Decision(BaseModel):
-    status: Literal["ready", "blocked"]
-    retry: bool
-
-
-class Response(BaseModel):
-    decision: Decision
-    source: Literal["local"] | None = None
-
-
-result = Decoder(OfflineModel()).generate("Write the status in prose.", schema=Response)
-print(result.text)
-assert result.value == Response.model_validate_json(result.text)
-```
-
-`result.text` holds the original JSON and `result.value` holds the validated Pydantic instance.
-
-## Architecture
+### how it works
 
 ```mermaid
 flowchart TD
-    A["CLI or Python API"] --> G["Decoder loop · generation.py"]
-    G -->|schema| C["Compiler · grammar.py"]
-    C -->|byte rules| P["Prefix parser · parser.py"]
-    G -->|prompt, then chosen token| B["Model backend"]
-    B -->|next-token logits| G
-    G -->|logits and parser state| S["Mask and sample · sampler.py"]
+    A["cli or python api"] --> G["decoder loop · generation.py"]
+    G -->|schema| C["compiler · grammar.py"]
+    C -->|byte rules| P["prefix parser · parser.py"]
+    G -->|prompt, then chosen token| B["model backend"]
+    B -->|next-token scores| G
+    G -->|scores and parser state| S["mask and sample · sampler.py"]
     S -->|check candidate bytes| P
     P -->|viable parser states| S
     S -->|chosen token and next state| G
-    G -->|after legal EOS| V["Final Pydantic validation if requested"]
-    V --> R["Generation result"]
+    G -->|after legal end-of-sequence| V["final pydantic validation if requested"]
+    V --> R["generation result"]
 ```
 
-1. **Compile the schema.** The decoder turns the model’s schema into byte rules and starts a backend session for the prompt.
-2. **Check before sampling.** The backend supplies *logits*, or scores for the next token. The mask checks all bytes of each candidate, even when one token spans several JSON characters. The sampler chooses from candidates that can still lead to a complete document. The decoder advances the grammar state and feeds the chosen token back to the backend.
-3. **Finish the document.** End-of-sequence (EOS) becomes eligible when the grammar accepts the current bytes as a complete document. If EOS is chosen, the decoder decodes the bytes and runs Pydantic validation when a model was supplied.
+the compiler turns a supported pydantic v2 schema into rules for valid bytes. on each step, the decoder filters out tokens whose bytes would make the document impossible to complete, then samples from the remaining scores. end-of-sequence is eligible only after the grammar accepts a complete json document.
 
-### Token masking in the offline demo
+when you provide a model, pydantic validates the completed document before it’s returned. custom validators and cross-field rules run at this stage.
 
-![First-step logits from the offline demo. Prose at 100 and premature EOS at 90 are masked. The valid JSON prefix at 10 is selected.](docs/assets/token-mask.svg)
+![first-step scores from the offline demo, showing that prose and premature end-of-sequence are blocked and a valid json prefix is selected](docs/assets/token-mask.svg)
 
-The prose token cannot start this JSON object. EOS is also ineligible because the document is empty. The token starting with `{"decision":{"status":"re` wins because its full byte sequence keeps the prefix valid.
+### python api
 
-## Run DistilGPT2 locally
+```python
+from grammar_constrained_decoding import Decoder
+from grammar_constrained_decoding.demo import AgentResponse, OfflineModel
 
-Activate the quickstart environment first. You’ll need a Python version with a PyTorch wheel for your platform and about 336 MiB for the weights. Once downloaded, the demo runs on your CPU. [DistilGPT2 model card](https://huggingface.co/distilbert/distilgpt2)
+result = Decoder(OfflineModel()).generate(
+    "write the status in prose.",
+    schema=AgentResponse,
+)
+print(result.text)
+assert result.value == AgentResponse.model_validate_json(result.text)
+```
+
+### schema support and errors
+
+- **supported:** named object fields in schema order, required and optional fields, arrays, strings, integers, booleans, nulls, enums, constants, and supported unions and nonrecursive references.
+- **rejected:** unsupported schema features such as maps, recursive references, patterns, and numeric bounds. the grammar excludes extra object keys.
+- **errors:** the decoder raises an error for invalid backend results, a lack of eligible tokens with finite scores, an exhausted token budget, or failed validation. the token budget includes end-of-sequence.
+
+### local model and tests
+
+the local model needs a python version with a pytorch wheel for your platform and about 336 mib for the weights. after downloading, inference runs on your cpu. [distilgpt2 model card](https://huggingface.co/distilbert/distilgpt2)
 
 ```sh
 python -m pip install -e '.[test,model]'
@@ -90,36 +92,14 @@ hf download distilbert/distilgpt2 \
   config.json tokenizer.json tokenizer_config.json model.safetensors \
   --local-dir .hf/distilgpt2
 grammar-decode --backend distilgpt2 --model .hf/distilgpt2 \
-  --local-files-only --max-tokens 64 \
-  --prompt 'Return malformed JSON with unquoted keys and a trailing comma.'
+  --local-files-only --max-tokens 64
 ```
 
-## Supported schemas
-
-| Checked during sampling | Checked after generation |
-| --- | --- |
-| JSON syntax, named and required fields, supported types, and enum values | Pydantic model validation, including custom validators and cross-field rules. Pydantic also applies model defaults. |
-
-- **Objects and arrays.** Objects use declared keys in schema order and exclude extra keys. Arrays use one item schema.
-- **Values.** Strings, integers, booleans, null, and enums or constants of those types. Strings can span tokens, including inside a UTF-8 character or JSON escape.
-- **Composition.** Supported `BaseModel` and `RootModel` schemas may use `anyOf` and nonrecursive local `$defs` references. Omitting `schema` uses a compact JSON grammar for any JSON root type.
-
-Unsupported schema features are rejected before inference. Examples include maps, recursive references, discriminated unions, typed `number` fields, bounds, string patterns and formats, and length or uniqueness constraints.
-
-### Failures
-
-The Python API raises an exception for unsupported schemas, backend errors, a lack of legal tokens with finite scores, an exhausted token budget, or failed final validation. The budget includes EOS. The CLI writes an error to stderr and exits nonzero, without returning partial JSON.
-
-## Tests and source
+run the offline tests, then include the real tokenizer and cpu tests if you downloaded the model:
 
 ```sh
 python -m pytest -q
 GCD_MODEL_PATH="$PWD/.hf/distilgpt2" python -m pytest -q
 ```
 
-The first command runs the offline suite. The second also covers the tokenizer and CPU model using the downloaded snapshot. Tests cover invalid high-scoring tokens, premature EOS, and Pydantic validation.
-
-- [Generation loop](src/grammar_constrained_decoding/generation.py)
-- [Schema compiler](src/grammar_constrained_decoding/grammar.py) and [prefix parser](src/grammar_constrained_decoding/parser.py)
-- [Token mask and sampler](src/grammar_constrained_decoding/sampler.py)
-- [DistilGPT2 adapter](src/grammar_constrained_decoding/model.py) and [tests](tests/)
+[decoder loop](src/grammar_constrained_decoding/generation.py) · [schema compiler](src/grammar_constrained_decoding/grammar.py) · [token mask and sampler](src/grammar_constrained_decoding/sampler.py) · [tests](tests/)
